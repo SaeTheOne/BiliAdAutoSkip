@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>BiliAdAutoSkip 设置</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 24px; font: 13px/1.6 -apple-system, "Microsoft YaHei", sans-serif; max-width: 1080px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h2 { font-size: 14px; margin: 24px 0 8px; padding-bottom: 6px; border-bottom: 1px solid #ddd; }
+  .hint { color: #888; font-size: 12px; }
+  .grid { display: grid; grid-template-columns: 170px 1fr; gap: 6px 12px; align-items: center; }
+  .grid > label { color: #555; font-size: 12px; }
+  input[type=text], input[type=number], input[type=password], select, textarea {
+    width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid #ccc; border-radius: 5px;
+    font: inherit; font-size: 12px; background: #fff; color: #222;
+  }
+  textarea { min-height: 72px; resize: vertical; font-family: Consolas, monospace; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eee; vertical-align: top; }
+  th { background: #fafafa; font-weight: 600; }
+  td.mono { font-family: Consolas, monospace; word-break: break-all; }
+  button { cursor: pointer; border: 1px solid #ccc; background: #fff; border-radius: 5px; padding: 4px 9px; font-size: 12px; }
+  button.primary { background: #fb7299; border-color: #fb7299; color: #fff; }
+  button.mini { padding: 2px 6px; font-size: 11px; }
+  .bar { display: flex; gap: 8px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
+  .tag { display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 11px; background: #eef; color: #446; }
+  .tag.video { background: #fee; color: #a33; }
+  pre { background: #f7f7f9; padding: 8px; border-radius: 6px; font-size: 11px; overflow: auto; max-height: 240px; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+</style>
+</head>
+<body>
+<h1>BiliAdAutoSkip 设置</h1>
+<div class="hint">2号插件（小电视空降助手）没有广告数据时，本插件接管：B站字幕 → 本地/云端转录 → 多级正则匹配 → 可选 LLM 兜底 → 自动跳过。</div>
+
+<h2>1. 总开关与数据源</h2>
+<div class="grid">
+  <label>插件总开关</label><div><input type="checkbox" id="enabled"></div>
+  <label>读取 B 站字幕</label><div><input type="checkbox" id="subtitleEnabled"> <span class="hint">无字幕才走转录</span></div>
+  <label>音频转录</label><div><input type="checkbox" id="asrEnabled"></div>
+  <label>提示条</label><div><input type="checkbox" id="toastEnabled"></div>
+  <label>投稿到空降助手</label><div>
+    <select id="contributeMode">
+      <option value="ask">跳过成功后询问我（默认）</option>
+      <option value="auto">直接上传</option>
+      <option value="off">关闭投稿</option>
+    </select>
+    <span class="hint">识别出的广告片段 POST 到 2号插件服务端 /api/skipSegments</span>
+  </div>
+</div>
+
+<h2>2. 音频转录（云端 API / 本地识别）</h2>
+<div class="grid">
+  <label>识别方式</label><div>
+    <select id="asrProvider">
+      <option value="local">本地识别（浏览器内，免 Key）</option>
+      <option value="cloud">云端 API（OpenAI 兼容，需 Key）</option>
+    </select>
+  </div>
+  <label>本地模型</label><div>
+    <select id="asrLocalModel">
+      <option value="Xenova/whisper-tiny">whisper-tiny ≈ 40MB（快）</option>
+      <option value="Xenova/whisper-base">whisper-base ≈ 80MB（更准，慢 2~3 倍）</option>
+    </select>
+    <div class="hint">首次识别会从 HuggingFace 下载模型并缓存，之后离线可用；WASM 单线程推理，6 分钟音频约 1~3 分钟。</div>
+  </div>
+  <label>Base URL</label><div><input type="text" id="asrBaseUrl" placeholder="https://api.groq.com/openai/v1"></div>
+  <label>API Key</label><div><input type="password" id="asrKey" placeholder="gsk_... （只存本地）"></div>
+  <label>模型</label><div><input type="text" id="asrModel" placeholder="whisper-large-v3-turbo"></div>
+  <label>语言</label><div><input type="text" id="asrLanguage" placeholder="zh"></div>
+  <label>最长处理分钟</label><div><input type="number" id="asrMaxMinutes" min="1" max="240"></div>
+</div>
+
+<h2>3. LLM 兜底识别（Ollama / OpenAI 兼容）</h2>
+<div class="hint">正则一条都没命中时才调用：把带时间戳的字幕文本丢给本地模型，让它直接返回广告区间。<b>语音识别不经过 Ollama</b>（Ollama 只能跑 LLM，不做 ASR）。</div>
+<div class="grid">
+  <label>启用 LLM 兜底</label><div><input type="checkbox" id="llmEnabled"></div>
+  <label>接口类型</label><div>
+    <select id="llmProvider">
+      <option value="ollama">Ollama（POST /api/chat，format=json）</option>
+      <option value="openai">OpenAI 兼容（POST /chat/completions）</option>
+    </select>
+  </div>
+  <label>Base URL</label><div><input type="text" id="llmBaseUrl" placeholder="http://127.0.0.1:11434"></div>
+  <label>模型</label><div><input type="text" id="llmModel" placeholder="qwen2.5:7b"></div>
+  <label>API Key</label><div><input type="password" id="llmKey" placeholder="OpenAI 兼容才需要"></div>
+  <label>超时 / 最多段数</label><div style="display:flex;gap:8px">
+    <input type="number" id="llmTimeout" min="1000" max="600000">
+    <input type="number" id="llmMaxSeg" min="1" max="50">
+  </div>
+</div>
+<div class="bar"><button id="llmTest">检测 Ollama / 试跑一次</button><span id="llmResult" class="hint"></span></div>
+
+<h2>4. 规则（单视频规则永远优先于全局规则，同 scope 内按 order 升序，首个命中即停）</h2>
+<table id="ruleTable">
+  <thead><tr><th style="width:38px">启用</th><th style="width:150px">名称</th><th style="width:70px">范围</th><th style="width:56px">order</th><th>正则</th><th style="width:130px">操作</th></tr></thead>
+  <tbody></tbody>
+</table>
+<div class="bar">
+  <button id="addGlobal">+ 全局规则</button>
+  <button id="addVideo">+ 单视频规则</button>
+    <button id="addUp">+ 单UP规则</button>
+    <span id="lastVideoBox" class="hint" style="margin-left:10px"></span>
+  <button id="exportBtn">导出 JSON</button>
+  <button id="importBtn">导入 JSON</button>
+</div>
+
+<h2>5. 编辑当前选中规则</h2>
+<div id="editor" class="hint">未选中规则</div>
+
+<h2>6. 规则测试台</h2>
+<div class="split">
+  <div>
+    <div class="hint">每行一条 <code>{"start":14.2,"end":16.4,"text":"..."}</code> 或直接粘贴纯文本（自动按 1s 一行编号）</div>
+    <textarea id="benchInput" placeholder='[{"start":14.2,"end":16.4,"text":"如果你想更系统地提升《英雄联盟》实力"}]'></textarea>
+    <div class="bar"><button id="benchRun" class="primary">测试</button><button id="benchSeed">把这段填进自测种子</button></div>
+  </div>
+  <div><pre id="benchOut">结果输出</pre></div>
+</div>
+
+<h2>7. 调试 / 自测</h2>
+<div class="grid">
+  <label>启用调试钩子</label><div><input type="checkbox" id="debugEnabled"> <span class="hint">页面可读写 data-asi-status / data-asi-cmd</span></div>
+  <label>自测种子（ASR 等价的段落）</label><div><textarea id="debugSeed" placeholder='[{"start":14.2,"end":16.4,"text":"..."}]'></textarea></div>
+</div>
+
+<div class="bar" style="margin-top:20px;position:sticky;bottom:0;background:inherit;padding:10px 0">
+  <button id="save" class="primary">保存全部设置</button>
+  <span id="savedMsg" class="hint"></span>
+</div>
+
+<script type="module" src="options.js"></script>
+</body>
+</html>

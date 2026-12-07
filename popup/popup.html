@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  body { width: 320px; margin: 0; padding: 12px; font: 13px/1.5 -apple-system, "Microsoft YaHei", sans-serif; }
+  h1 { font-size: 14px; margin: 0 0 8px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+  .state { padding: 8px; border-radius: 6px; background: #f6f6f8; white-space: pre-wrap; word-break: break-all; }
+  button { cursor: pointer; border: 0; border-radius: 6px; padding: 6px 10px; background: #fb7299; color: #fff; font-size: 12px; }
+  button.ghost { background: #eee; color: #333; }
+  pre { margin: 6px 0 0; font-size: 11px; max-height: 160px; overflow: auto; background: #f6f6f8; padding: 6px; border-radius: 6px; }
+</style>
+</head>
+<body>
+  <h1>BiliAdAutoSkip</h1>
+  <div class="row"><span>插件开关</span><input type="checkbox" id="enabled"></div>
+  <div class="state" id="state">读取中…</div>
+  <div class="row">
+    <button id="rescan">重新计算</button>
+  <button class="ghost" id="fix">纠正片段</button>
+  <button class="ghost" id="exclude">规则误判?</button>
+    <button class="ghost" id="options">设置与规则</button>
+  </div>
+  <pre id="detail"></pre>
+  <script src="popup.js"></script>
+</body>
+</html>

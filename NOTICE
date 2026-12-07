@@ -1,0 +1,8 @@
+本项目（BiliAdAutoSkip）整体采用 GNU General Public License v3.0，见 LICENSE。
+
+它参考了以下 GPL 项目：
+  - ZeroTang05/VideoAdGuard                    GPL-2.0-or-later
+  - BilibiliSponsorBlock/plugin (小电视空降助手) GPL-3.0
+  - 任意视频总结与直播实时字幕 · 本地识别        GPL-3.0
+
+GPL-2.0-or-later 允许升级到 GPL-3.0，因此本项目统一为 GPL-3.0。

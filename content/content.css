@@ -1,0 +1,44 @@
+.asi-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 88px;
+  z-index: 2147483646;
+  max-width: 320px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(23, 23, 23, 0.92);
+  color: #fff;
+  font: 12px/1.5 -apple-system, "Microsoft YaHei", sans-serif;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity .2s ease, transform .2s ease;
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+.asi-toast.asi-show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+
+/* 跳过成功后询问是否上传 */
+.asi-ask {
+  position: fixed; right: 24px; bottom: 96px; z-index: 2147483000;
+  max-width: 340px; padding: 12px 14px; border-radius: 8px;
+  background: rgba(24, 24, 27, .96); color: #fff;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .45);
+  font: 13px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+.asi-ask-t { margin-bottom: 10px; }
+.asi-ask-b { display: flex; gap: 8px; justify-content: flex-end; }
+.asi-ask-b button {
+  padding: 5px 14px; border-radius: 6px; border: 0; cursor: pointer; font-size: 13px;
+}
+.asi-yes { background: #fb7299; color: #fff; }
+.asi-no { background: rgba(255, 255, 255, .16); color: #eee; }
+.asi-fix-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.asi-fix-row input {
+  width: 78px; padding: 3px 6px; border-radius: 4px; border: 1px solid rgba(255,255,255,.25);
+  background: rgba(255,255,255,.08); color: #fff; font-size: 13px;
+}
