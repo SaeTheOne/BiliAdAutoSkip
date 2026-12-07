@@ -32,7 +32,7 @@
 </head>
 <body>
 <h1>BiliAdAutoSkip 设置</h1>
-<div class="hint">2号插件（小电视空降助手）没有广告数据时，本插件接管：B站字幕 → 本地/云端转录 → 多级正则匹配 → 可选 LLM 兜底 → 自动跳过。</div>
+<div class="hint">小电视空降助手没有广告数据时，本插件接管：B站字幕 → 本地/云端转录 → 多级正则匹配 → 可选 LLM 兜底 → 自动跳过。</div>
 
 <h2>1. 总开关与数据源</h2>
 <div class="grid">
@@ -40,13 +40,13 @@
   <label>读取 B 站字幕</label><div><input type="checkbox" id="subtitleEnabled"> <span class="hint">无字幕才走转录</span></div>
   <label>音频转录</label><div><input type="checkbox" id="asrEnabled"></div>
   <label>提示条</label><div><input type="checkbox" id="toastEnabled"></div>
-  <label>投稿到空降助手</label><div>
+  <label>投稿到小电视空降助手</label><div>
     <select id="contributeMode">
       <option value="ask">跳过成功后询问我（默认）</option>
       <option value="auto">直接上传</option>
       <option value="off">关闭投稿</option>
     </select>
-    <span class="hint">识别出的广告片段 POST 到 2号插件服务端 /api/skipSegments</span>
+    <span class="hint">识别出的广告片段 POST 到小电视空降助手服务端 /api/skipSegments</span>
   </div>
 </div>
 

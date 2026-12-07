@@ -7,7 +7,7 @@ B 站广告口播自动跳过（Manifest V3）。当前版本 **0.1.0**，已在
 小电视空降助手（SponsorBlock）没有该视频的众包片段时，本插件接管：
 
 ```
-2号插件接口无数据
+小电视空降助手上没有这段的片段数据
       ↓
 B 站自带字幕（页面世界 fetch → x/player/wbi/v2 → aisubtitle.hdslb.com）
       ↓ 无字幕
@@ -114,7 +114,7 @@ Chrome 137 之后命令行 `--load-extension` 已失效，两种方式：
 | 检查项 | 结果 |
 | --- | --- |
 | 扩展加载 | ✅ id `ppbfnjpplhlalmegiajaeiipmhhcdgoe`，SW `background/index.js`，默认 4 条规则落地 |
-| 2号插件接口 | ✅ `sha256(bvid)` 前 4 位 `5103` 请求成功，返回 4 条记录，**无本视频** → 判定接管 |
+| 小电视空降助手接口 | ✅ `sha256(bvid)` 前 4 位 `5103` 请求成功，返回 4 条记录，**无本视频** → 判定接管 |
 | B站字幕接口 | ✅ 页面世界 fetch（Referer=`https://www.bilibili.com/video/BV...`、Origin=`https://www.bilibili.com`），`x/player/wbi/v2`+`x/player/v2` code=0，cid 校验通过；游客 `subtitles: []` → 走转录 |
 | 字幕链路（注入轨验证） | ✅ CDP 拦截造出一条 `aisubtitle` 轨，2.7s 内 `source=subtitle / 字幕通路 page`，跳过 `13.91 → 81.75`，**全程没碰音频和转录** |
 | 音频下载 | ✅ page-bridge 取到 **7,275,681 字节**，689ms，host `*.bilivideo.com` |
@@ -134,7 +134,7 @@ Chrome 137 之后命令行 `--load-extension` 已失效，两种方式：
 
 ```
 manifest.json
-background/   index.js(路由) rules.js(引擎) bili.js(字幕/音频) sb.js(2号插件) asr.js(转录) store.js(配置缓存)
+background/   index.js(路由) rules.js(引擎) bili.js(字幕/音频) sb.js(空降助手接口) asr.js(转录) store.js(配置缓存)
 content/      index.js(执行器/状态机) page-bridge.js(MAIN world 带 Referer 的 fetch) content.css
 options/      规则管理 + 测试台
 popup/        当前视频状态
@@ -145,7 +145,7 @@ popup/        当前视频状态
 - 游客态 B 站不返回字幕轨（`subtitles: []`），所以未登录时几乎都要走转录。
 - 超过 24MB 的音频走 `AudioContext` 解码切 WAV 分片，长视频内存占用大，默认只处理前 30 分钟。
 - 播放页初始化会整页重载，fetch 会被 abort；已做 `waitStable` + 3 次重试。
-- 与 2号插件同时命中时会各跳一次（都跳到片段尾），提示条做了 1s 静默避开重复。
+- 与空降助手同时命中时会各跳一次（都跳到片段尾），提示条做了 1s 静默避开重复。
 
 ## 鸣谢
 

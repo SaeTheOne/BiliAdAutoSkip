@@ -114,7 +114,7 @@ async function resolveEnter({ bvid, p }, sender) {
   const cached = await cacheGet('res2.' + bvid + '_' + cid);
   if (cached) return { ...base, ...cached, state: cached.segments?.length ? 'ok' : 'no_data', cached: true };
 
-  // 3) 2号插件
+  // 3) 小电视空降助手（SponsorBlock 兼容接口）
   const sb = await sbQuery(bvid, cfg);
   if (sb.segments.length) {
     // 服务端片段可能是自动投稿进来的坏数据（比如只标了 6 秒的开头一句）。
