@@ -13,7 +13,7 @@
     segments: [], vetoed: new Set(), done: new Set(),
     source: null, ruleName: null, status: 'idle', note: '',
     token: 0, lastSeekAt: 0, ourSeekUntil: 0, skips: 0, lastSeekFail: null,
-    asked: false, up: '', mid: null, ruleId: null, ruleName: null,
+    asked: false, up: '', mid: null, ruleId: null, ruleName: null, askedSeg: null, marked: 0, policy: null, seekGen: 0,
     bound: new WeakSet(),
     routeKey: ''
   };
@@ -45,6 +45,7 @@
       vp: v ? !!v.paused : null,
       rs: v ? v.readyState : null,
       skips: S.skips,
+      marked: S.marked || 0,
       vetoed: S.vetoed.size,
       seekFail: S.lastSeekFail,
       up: S.up || '',
@@ -118,7 +119,7 @@
   async function startRoute(route) {
     const token = ++S.token;
     S.bvid = route.bvid; S.p = route.p;
-    S.segments = []; S.vetoed = new Set(); S.done = new Set(); S.skips = 0; S.lastSeekFail = null; S.up = ''; S.asked = false;
+    S.segments = []; S.vetoed = new Set(); S.done = new Set(); S.skips = 0; S.lastSeekFail = null; S.up = ''; S.asked = false; S.askedSeg = null; S.marked = 0;
     S.source = null; S.ruleName = null; S.note = '';
     S.status = 'resolving'; S.cid = null;
     publish();
@@ -216,7 +217,6 @@
     let lastSegKey = '';
     let cancelled = false;
     while (Date.now() - t0 < 20 * 60 * 1000) {
-      if (token !== S.token) return null;
       let st = null;
       try {
         const r = await send({ type: 'LOCAL_ASR_POLL', id });
@@ -299,6 +299,9 @@
     const estBytes = Math.floor(fetched.b64.length * 0.75);
     const lines = [];
     let preExecuted = false;
+    // 第一顺位：纯音频片段模型（不需要文字，命中了就不用再转录）
+    if (await trySegmodel(fetched.b64, token)) return;
+    if (token !== S.token) return;
     try {
       const provider = S.cfg?.asr?.provider === 'local' ? 'local' : 'cloud';
       if (provider === 'local') {
@@ -506,7 +509,23 @@
   window.addEventListener('message', (e) => {
     const d = e.data;
     if (!d || e.source !== window) return;
-    if (d.asi2 === 'asi-json') {
+    if (d.asi2 === 'policy') {
+      const mode = d.policy && d.policy.mode;
+      if (mode === 'disable') {
+        S.policy = 'disable';
+        S.status = 'disabled';
+        S.note = '站点声明不允许该插件在此页生效' + (d.policy.reason ? '：' + d.policy.reason : '');
+        S.segments = [];
+        const bar = document.getElementById('asi-marks');
+        if (bar) bar.remove();
+        publish();
+      } else if (mode === 'warn') {
+        S.policy = 'warn';
+        S.note = '站点提示有风险' + (d.policy.reason ? '：' + d.policy.reason : '');
+        publish();
+      }
+      return;
+    }    if (d.asi2 === 'asi-json') {
       const p = pending.get(String(d.id));
       if (!p) return;
       if (d.kind === 'chunk') p.parts.push(d.text);
@@ -603,12 +622,44 @@
     const v = getVideo();
     if (!v) return;
     bindVideo(v);
+    renderMarks(v);
     if (v.ended) return;
     if (Date.now() - S.lastSeekAt < 800) return;
     if (v.readyState < 1) return;
     const t = v.currentTime;
     const seg = S.segments.find((s) => t >= s.start - 0.05 && t < s.end - 0.2);
-    if (!seg || S.vetoed.has(seg.id)) return;
+    if (!seg || S.vetoed.has(seg.id) || S.askedSeg === seg.id) return;
+
+    const dur = v.duration || S.duration || 0;
+    const span = seg.end - seg.start;
+    let action = seg.action || 'skip';
+
+    // 全片护栏：占比 ≥75% 的段（整条都是广告 / 纯测评）不自动跳，改成先问一句
+    if (action === 'skip' && dur > 0 && span / dur >= 0.75) {
+      action = 'prompt';
+      S.note = `这段占全片 ${Math.round((span / dur) * 100)}%，已降级为手动确认`;
+      publish();
+    }
+
+    if (action === 'mark') {
+      S.done.add(seg.id);
+      S.marked = (S.marked || 0) + 1;
+      publish();
+      return;
+    }
+    if (action === 'prompt') {
+      S.askedSeg = seg.id;
+      showSkipPrompt(seg, v);
+      return;
+    }
+    if (action === 'mute') {
+      try { v.muted = true; } catch {}
+      S.done.add(seg.id);
+      toast(`已静音 ${Math.round(span)}s（${seg.ruleName || '规则'}）`);
+      publish();
+      return;
+    }
+
     const target = Math.min(seg.end + 0.05, (v.duration || seg.end));
     if (Math.abs(target - t) < 0.8) return;
     S.lastSeekAt = Date.now();
@@ -620,12 +671,15 @@
     log('跳过', t.toFixed(2), '->', target.toFixed(2), seg.ruleName || '', v.paused ? '(暂停中)' : '');
     toast(`已跳过 ${Math.round(seg.end - seg.start)}s（${seg.ruleName || '规则'}）`);
     publish();
+    showUndo(seg, t);
     // 跳过成功 → 按设置问一下要不要上传（mode=ask 默认）
     maybeAskContribute();
     // 校验 seek 是否真的生效（B站播放器偶尔会忽略 seek）
     const expect = target;
+    const gen = ++S.seekGen;
     setTimeout(() => {
       if (!v.isConnected) return;
+      if (gen !== S.seekGen) return;
       const cur = v.currentTime;
       if (Math.abs(cur - expect) > 2) {
         S.lastSeekFail = { from: Math.round(t * 10) / 10, target: Math.round(expect * 10) / 10, now: Math.round(cur * 10) / 10, paused: v.paused, rs: v.readyState, at: Date.now() };
@@ -634,6 +688,92 @@
         publish();
       }
     }, 600);
+  }
+
+  /* ---------------- 跳过后的撤销（参考 SponsorSkipperNet 的 Instant Undo） ---------------- */
+  function showUndo(seg, backTo) {
+    document.querySelectorAll('.asi-undo').forEach((n) => n.remove());
+    const box = document.createElement('div');
+    box.className = 'asi-undo';
+    box.innerHTML = `<span>已跳过 ${Math.round(seg.end - seg.start)}s</span><button>撤销</button>`;
+    (document.body || document.documentElement).appendChild(box);
+    const timer = setTimeout(() => box.remove(), 5000);
+    box.querySelector('button').addEventListener('click', () => {
+      clearTimeout(timer);
+      box.remove();
+      const v = getVideo();
+      if (v) {
+        S.ourSeekUntil = Date.now() + 1500;
+        v.currentTime = backTo;
+      }
+      S.vetoed.add(seg.id);
+      S.seekGen += 1;
+      S.skips = Math.max(0, S.skips - 1);
+      toast('已撤销，这段不再自动跳', 4000);
+      log('撤销跳过', seg.id, '回到', backTo.toFixed(2));
+      publish();
+    });
+  }
+
+  /* ---------------- 「先问一句」模式 ---------------- */
+  function showSkipPrompt(seg, v) {
+    document.querySelectorAll('.asi-prompt').forEach((n) => n.remove());
+    const box = document.createElement('div');
+    box.className = 'asi-ask asi-prompt';
+    box.innerHTML =
+      `<div class="asi-ask-t">检测到广告 ${Math.round(seg.start)}-${Math.round(seg.end)}s（${Math.round(seg.end - seg.start)}s，${seg.ruleName || '规则'}），要跳过吗？</div>` +
+      `<div class="asi-ask-b"><button class="asi-yes">跳过</button><button class="asi-no">不跳</button></div>`;
+    (document.body || document.documentElement).appendChild(box);
+    const close = () => box.remove();
+    const timer = setTimeout(() => { close(); S.vetoed.add(seg.id); publish(); }, 8000);
+    box.querySelector('.asi-yes').addEventListener('click', () => {
+      clearTimeout(timer);
+      close();
+      const target = Math.min(seg.end + 0.05, (v.duration || seg.end));
+      S.ourSeekUntil = Date.now() + 1500;
+      S.lastSeekAt = Date.now();
+      S.skips += 1;
+      S.done.add(seg.id);
+      v.currentTime = target;
+      toast(`已跳过 ${Math.round(seg.end - seg.start)}s`, 3000);
+      publish();
+    });
+    box.querySelector('.asi-no').addEventListener('click', () => {
+      clearTimeout(timer);
+      close();
+      S.vetoed.add(seg.id);
+      publish();
+    });
+  }
+
+  /* ---------------- 进度条上的片段标记（自己的浮层，不动 B站 DOM） ---------------- */
+  function renderMarks(v) {
+    if (!S.segments.length || !v || !v.isConnected) return;
+    const dur = v.duration || S.duration || 0;
+    if (!(dur > 0)) return;
+    const rect = v.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    let bar = document.getElementById('asi-marks');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'asi-marks';
+      (document.body || document.documentElement).appendChild(bar);
+    }
+    const h = 5;
+    Object.assign(bar.style, {
+      position: 'fixed', left: rect.left + 'px', top: rect.bottom - h - 2 + 'px',
+      width: rect.width + 'px', height: h + 'px', pointerEvents: 'none', zIndex: 2147482000
+    });
+    const sig = S.segments.map((s) => `${s.start}-${s.end}-${s.action || 'skip'}`).join(',') + '|' + Math.round(rect.width);
+    if (bar.dataset.sig === sig) return;
+    bar.dataset.sig = sig;
+    const color = { skip: '#fb7299', prompt: '#ffb100', mark: '#4ea1ff', mute: '#9b8cff' };
+    bar.innerHTML = S.segments.map((s) => {
+      const left = Math.max(0, (s.start / dur) * 100);
+      const width = Math.min(100 - left, Math.max(0.4, ((s.end - s.start) / dur) * 100));
+      const c = color[s.action || 'skip'] || '#fb7299';
+      return `<i style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%;background:${c}"></i>`;
+    }).join('');
   }
 
   /* ---------------- 调试命令 ---------------- */
@@ -720,4 +860,56 @@
     el.className = 'asi-toast';
     document.body.appendChild(el);
   } }, 1200);
+  /* ---------------- 纯音频片段模型（先于 ASR） ---------------- */
+  async function pollSegmodel(id, token, timeoutMs) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeoutMs) {
+      let st = null;
+      try { const r = await send({ type: 'SEGMODEL_POLL', id }); st = r?.state || null; } catch {}
+      if (st) {
+        if (st.phase && st.state === 'running') {
+          S.note = `纯音频模型 ${st.phase} ${st.progress || 0}%`;
+          publish();
+        }
+        if (st.state === 'done') { if (st.debug) log('音频模型峰值', JSON.stringify(st.debug)); return st.segments || []; }
+        if (st.state === 'error') { log('纯音频模型失败', st.error); return null; }
+      }
+      await sleep(800);
+    }
+    return null;
+  }
+
+  // 纯音频模型 → 片段；命中就执行，不命中返回 false 交给 ASR
+  async function trySegmodel(b64, token) {
+    if (!S.cfg?.segmodel?.enabled) return false;
+    S.status = 'transcribing'; S.note = '纯音频模型识别…'; publish();
+    const sid = 's' + Date.now().toString(36);
+    const st = await send({ type: 'SEGMODEL_START', id: sid, b64 });
+    if (!st.ok) { log('纯音频模型启动失败', st.error); return false; }
+    const segs = await pollSegmodel(st.id || sid, token, 8 * 60 * 1000);
+    if (!segs || !segs.length) return false;
+    const usable = segs.filter((s) => s.end - s.start >= 1);
+    if (!usable.length) return false;
+    const resp = {
+      source: 'segmodel',
+      ruleName: '音频模型',
+      ruleId: 'segmodel',
+      segments: usable.map((s) => ({
+        start: Math.max(0, s.start),
+        end: Math.max(0, s.end),
+        ruleName: '音频模型/' + (s.category || '?'),
+        ruleId: 'segmodel',
+        action: 'skip'
+      }))
+    };
+    log('纯音频模型命中', usable.length, '段', JSON.stringify(segs));
+    execute(resp);
+    await send({
+      type: 'COMMIT_RESULT', bvid: S.bvid, cid: S.cid,
+      payload: { state: 'ok', source: 'segmodel', segments: resp.segments, ruleName: resp.ruleName }
+    });
+    if ((S.cfg?.contribute?.mode || 'ask') === 'auto') await uploadSegments('segmodel');
+    return true;
+  }
+
 })();

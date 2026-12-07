@@ -73,4 +73,23 @@
       window.postMessage({ asi2: 'asi-fetch', id: String(d.id), kind: 'error', error: msg }, '*');
     });
   });
+
+  // 站点策略：页面可以声明 window.__BILI_AD_AUTOSKIP_POLICY__ = 'disable' | 'warn' | {mode,reason}
+  // 用来「站点说不许用，就别用」，跟 SponsorSkipperNet 的做法一致。
+  const readPolicy = () => {
+    try {
+      const p = window.__BILI_AD_AUTOSKIP_POLICY__;
+      if (!p) return null;
+      if (typeof p === 'string') return { mode: p, reason: '' };
+      if (typeof p === 'object') return { mode: p.mode || 'warn', reason: p.reason || '' };
+      return null;
+    } catch {
+      return null;
+    }
+  };
+  const postPolicy = () => {
+    try { window.postMessage({ asi2: 'policy', policy: readPolicy() }, '*'); } catch {}
+  };
+  postPolicy();
+  setTimeout(postPolicy, 1500);
 })();

@@ -13,6 +13,12 @@ const waiters = new Map(); // reqId -> {resolve, reject}
 const cancels = new Map(); // jobId -> true（命中广告后提前收工）
 let reqSeq = 0;
 
+function emitSeg(id, patch) {
+  try {
+    chrome.runtime.sendMessage({ type: 'SEGMODEL_EVENT', id, ...patch }).catch(() => {});
+  } catch {}
+}
+
 function emit(id, patch) {
   try {
     chrome.runtime.sendMessage({ type: 'LOCAL_ASR_EVENT', id, ...patch }).catch(() => {});
@@ -202,6 +208,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: true });
     return false;
   }
+  if (msg.type === 'SEGMODEL_RUN') {
+    sendResponse({ ok: true, accepted: true });
+    runSegmodel(msg).catch(() => {});
+    return false;
+  }
   if (msg.type === 'ASR_WARM') {
     warmUp(msg.model);
     sendResponse({ ok: true });
@@ -211,3 +222,45 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 chrome.runtime.sendMessage({ type: 'LOCAL_ASR_READY' }).catch(() => {});
+
+/* ---------------- 纯音频片段模型（SponsorSkipperNet 移植） ---------------- */
+let segWorker = null;
+function ensureSegWorker() {
+  if (segWorker) return segWorker;
+  segWorker = new Worker('segmodel-worker.js', { type: 'module' });
+  segWorker.onmessage = (e) => {
+    const m = e.data || {};
+    if (m.type === 'ready') { emitSeg(m.id || 'warm', { state: 'ready', ok: m.ok, error: m.error }); return; }
+    if (!m.id) return;
+    emitSeg(m.id, m);
+  };
+  segWorker.onerror = (e) => {
+    const msg = (e && (e.message || e.filename)) || 'segmodel worker error';
+    for (const id of segJobs.keys()) emitSeg(id, { state: 'error', error: String(msg) });
+    segJobs.clear();
+    segWorker = null;
+  };
+  return segWorker;
+}
+const segJobs = new Map();
+
+async function runSegmodel({ id, b64, maxSeconds }) {
+  try {
+    emitSeg(id, { state: 'running', phase: 'decode', progress: 0 });
+    let audio = await decodeTo16k(b64);
+    const cap = Math.max(1, Number(maxSeconds) || 600);
+    if (audio.length > cap * 16000) audio = audio.slice(0, cap * 16000);
+    segJobs.set(id, true);
+    emitSeg(id, { state: 'running', phase: 'encode', progress: 0, seconds: Math.round(audio.length / 16000) });
+    // 照 SponsorSkipperNet：推理直接跑在 offscreen 文档里（他们就是 offscreen/index.ts）
+    const { runSegmodelDoc } = await import('./segmodel-doc.js');
+    const res = await runSegmodelDoc({
+      audio,
+      maxSeconds: cap,
+      onProgress: (p) => emitSeg(id, p)
+    });
+    emitSeg(id, res);
+  } catch (e) {
+    emitSeg(id, { state: 'error', error: String((e && e.message) || e) });
+  }
+}

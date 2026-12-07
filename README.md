@@ -1,172 +1,315 @@
 # BiliAdAutoSkip
 
-B 站广告口播自动跳过（Manifest V3）。当前版本 **0.1.0**，已在本机 Chrome 159 实测通过全链路。
-
-## 它解决什么
-
-小电视空降助手（SponsorBlock）没有该视频的众包片段时，本插件接管：
+B 站广告自动跳过（Manifest V3）。当**小电视空降助手（BilibiliSponsorBlock）**没有这条视频的众包片段时，本插件接管：
 
 ```
-小电视空降助手上没有这段的片段数据
-      ↓
-B 站自带字幕（页面世界 fetch → x/player/wbi/v2 → aisubtitle.hdslb.com）
-      ↓ 无字幕
-音频流（player/playurl → dash.audio）→ 页面世界 fetch
-      ↓
-识别：① 本地识别（浏览器内 whisper，免 Key）  ② 云端 API（OpenAI 兼容，需 Key）
-      ↓
-多级正则（单视频规则 > 全局规则，同组按 order，首个命中即停）
-      ↓ 一条都没命中
-LLM 兜底（可选）：时间轴丢给 Ollama / OpenAI 兼容接口，直接要广告区间
-      ↓
-生成 [start, end] 片段 → video.currentTime 跳到 end
+① 小电视空降助手（众包片段，秒回）
+      ↓ 没有数据 / 数据不可信（片段总时长 < 8s）
+② 纯音频定位模型（本地 5 类，不依赖文字）
+      ↓ 没命中
+③ B 站字幕 → 音频转录（本地 whisper / 云端 API）→ 多级正则 → 可选 LLM 兜底
+      ↓ 命中
+自动 seek 跳过，并把结果投稿回空降助手（可关）
 ```
 
-全都没命中 → 什么都不做。
-
-## 默认自带一条可跑的示例规则
-
-`示例·OPGaming口播`（单视频规则，绑定 `BV1Y7CPzbECQ`）：
-
-```jsonc
-{
-  "pattern": "(?:OPGaming\\.cn|更系统地提升)",
-  "flags": "gi",
-  "scope": "video",
-  "videoKey": { "bvid": "BV1Y7CPzbECQ", "cid": null },
-  "spanFill": true, "spanGap": 120,
-  "paddingBefore": 0.3, "paddingAfter": 0.5
-}
-```
-
-对应广告：`00:14` 开头「如果你想更系统地提升《英雄联盟》实力」→ `01:21` 结尾「想认真把游戏打好，来OPGaming.cn」。
-两条命中点被 `spanFill` 合并成 `[13.9, 81.7]` 一整段。旧配置靠 `schema 1 → 2` 迁移自动补上。
-
-## 安装
-
-Chrome 137 之后命令行 `--load-extension` 已失效，两种方式：
-
-1. **手动**：`chrome://extensions` → 打开「开发者模式」→「加载已解压的扩展程序」→ 选本目录。
-2. **自动化/调试**：`chrome --enable-unsafe-extension-debugging --remote-debugging-port=9333`，然后 CDP 调
-   `Extensions.loadUnpacked {path: "D:\\Downloads\\ABDM\\bili-ad-autoskip"}`。
-
-## 配置
-
-点扩展图标 → 「设置与规则」：
-
-### 识别方式：本地 / 云端
-
-| 方式 | 要不要 Key | 说明 |
-| --- | --- | --- |
-| **本地识别（默认）** | ❌ 不要 | `transformers.js` + whisper，在 offscreen 文档里 WASM 单线程推理。首次从 HuggingFace 下模型并缓存，之后离线可用 |
-| 云端 API | ✅ 要 | 任意 OpenAI 兼容 `/audio/transcriptions`（Groq / OpenAI / 硅基流动 / 本地 faster-whisper） |
-
-本地识别实测转录（`Xenova/whisper-tiny`，120s 音频，含模型下载约 55 秒）：
-
-```
-[0.00-1.78] S16最后一个版本就要来了
-[11.86-13.12] 咱们直接看改动
-[13.12-15.34] 如果你想更系统的提升英雄两名实力
-[15.34-18.46] 欢迎来OP Gaming 3 加入我们的4点赢会员
-...
-```
-
-注意 tiny 模型中文有同音/的-地错误（「英雄两名」=英雄联盟），所以**正则要留容错**：
-`(?:OPGaming|更系统.{0,2}提升|想认真把游戏打好)`，别写成 `更系统地提升`。
-
-本地模型可选：`Xenova/whisper-tiny` ≈ 40MB（快）、`Xenova/whisper-base` ≈ 80MB（更准，慢 2~3 倍）。
-6 分钟音频 tiny 约 1~3 分钟；`最长处理分钟` 控制截取长度，省钱也省时间。
-
-| 项 | 说明 |
-| --- | --- |
-| 转录 Base URL | OpenAI 兼容，例：`https://api.groq.com/openai/v1`、`https://api.openai.com/v1`、本地 `http://127.0.0.1:8080/v1` |
-| API Key | 只存 `chrome.storage.local`，不上传 |
-| 模型 | 默认 `whisper-large-v3-turbo`（Groq）/ `whisper-1`（OpenAI） |
-| 最长处理分钟 | 超过就只处理前 N 分钟（成本控制） |
-
-> 想要全本地：把 faster-whisper / whisper.cpp 起的 OpenAI 兼容服务填进 Base URL 即可，音频不出机器。
-
-### LLM 兜底（Ollama）
-
-正则一条都没命中时，可以把时间轴丢给本地模型判断。**注意：Ollama 只能跑 LLM，不能做语音识别**，所以它接在"识别之后"，不接在"识别"上。
-
-| 项 | 说明 |
-| --- | --- |
-| 接口类型 | `Ollama`（`POST /api/chat`，`format:"json"`）或 `OpenAI 兼容`（`POST /chat/completions`） |
-| Base URL | 默认 `http://127.0.0.1:11434` |
-| 模型 | `ollama pull qwen2.5:7b` 后填 `qwen2.5:7b` |
-| 约定输出 | `{"segments":[{"start":14,"end":81.5,"reason":"口播广告"}]}`，超出总时长/倒序/过短都会被丢弃 |
-
-设置页有「检测 Ollama / 试跑一次」按钮，会打 `/api/tags` 并真的跑一次样例。
-
-## 规则
-
-- **单视频规则**（`scope=video`）永远整块优先于全局规则，即使它 `order=999`、全局是 `order=0`。
-- 同 scope 内按 `order` 升序，**首个命中即停**；命中文本但归一化后 0 段（被 `minDuration` 过滤）= 未命中，继续下一条。
-- 全部不命中 → 不 seek、不弹窗，只留一条日志。
-- **首尾跨度填充 `spanFill`**：用于「开头一句标记 + 结尾一句标记」判定整段广告区。例：14s 命中「更系统地提升」、81s 命中「OPGaming.cn」，`spanGap=120` 时合并成 `[13.9, 81.7]` 一整段。
-- 设置页有**规则测试台**：粘贴字幕/转录 JSON 直接看命中顺序与片段。
-
-## 验证记录（本机 Chrome 159.0.8154.58）
-
-测试视频：`BV1Y7CPzbECQ`（广告口播 00:14 ~ 01:21）
-
-| 检查项 | 结果 |
-| --- | --- |
-| 扩展加载 | ✅ id `ppbfnjpplhlalmegiajaeiipmhhcdgoe`，SW `background/index.js`，默认 4 条规则落地 |
-| 小电视空降助手接口 | ✅ `sha256(bvid)` 前 4 位 `5103` 请求成功，返回 4 条记录，**无本视频** → 判定接管 |
-| B站字幕接口 | ✅ 页面世界 fetch（Referer=`https://www.bilibili.com/video/BV...`、Origin=`https://www.bilibili.com`），`x/player/wbi/v2`+`x/player/v2` code=0，cid 校验通过；游客 `subtitles: []` → 走转录 |
-| 字幕链路（注入轨验证） | ✅ CDP 拦截造出一条 `aisubtitle` 轨，2.7s 内 `source=subtitle / 字幕通路 page`，跳过 `13.91 → 81.75`，**全程没碰音频和转录** |
-| 音频下载 | ✅ page-bridge 取到 **7,275,681 字节**，689ms，host `*.bilivideo.com` |
-| 转录上传 | ✅ multipart，7,276,285 字节，`model=whisper-large-v3-turbo`、`language=zh`、`response_format=verbose_json`、`Authorization: Bearer` |
-| 真实链路耗时 | resolving 1.2s → audio 5.7s → transcribing 6.8s（本地假服务）→ ok |
-| 跳过 | ✅ 采样序列 `… 13.57 14.08 **81.77** 82.66 …`，toast「已跳过 68s（单视频-OPGaming口播）」 |
-| 默认规则（新装即生效） | ✅ `schema=2` / 5 条规则 / `示例·OPGaming口播` 命中 `[13.9,81.7]`，跳过 `13.67 → 81.75` |
-| LLM 兜底（Ollama） | ✅ 只留一条不命中规则 → 走 Ollama `/api/chat`（`model=qwen2.5:7b`、`stream:false`、`format:json`、2 条消息 380 字），返回 `[14,81.5]` → 跳过 `13.76 → 81.55` |
-| **本地识别（零 API）** | ✅ `provider=local` / `apiKey` 为空，offscreen 里 whisper-tiny：4.7s 启动 → 55.2s 出结果 → `source=asr` / `示例·OPGaming口播` / `[12.82,83.46]` → 日志「跳过 12.82 → 83.51」，采样 `52.16 → 83.8` |
-
-截图：`shots/03-skipped.png`（广告结尾画面 + 右下角提示条）。
-
-> 转录服务在验证时用的是本地 mock（只校验传输与时间戳对齐，识别文本由服务端给定），
-> 换真实 Groq/OpenAI 密钥后行为一致，识别质量取决于服务商。
+---
 
 ## 目录
 
+- [功能](#功能)
+- [安装](#安装)
+- [三层识别链路](#三层识别链路)
+- [规则系统](#规则系统)
+- [数据与隐私](#数据与隐私)
+- [第三方代码与许可（重要）](#第三方代码与许可重要)
+- [已知限制](#已知限制)
+- [实测记录](#实测记录)
+- [开发](#开发)
+- [更新日志](#更新日志)
+
+---
+
+## 功能
+
+### 跳过
+
+- 命中片段后 `video.currentTime` 直接跳到片段末尾，暂停状态下同样生效
+- 跳完 5 秒内右下角出现「撤销」，点了回到原位置，并让这段**之后不再自动跳**
+- seek 未生效时会在 popup 里显示诊断（B 站播放器偶尔忽略 seek）
+
+### 每条规则独立动作
+
+| 动作 | 行为 |
+|---|---|
+| 自动跳过 | 进入片段立即跳到结尾（默认） |
+| 先问一句 | 弹提示等你点「跳过」，8 秒不点视为不跳 |
+| 只标记 | 只在进度条画标记，不改播放 |
+| 静音 | 静音但不跳 |
+
+**全片护栏**：片段占全片 ≥75% 时（整条都是广告 / 纯测评），`自动跳过` 自动降级为 `先问一句`，避免一路跳到片尾。
+
+**进度条标记**：播放器底部画一条自绘彩色条（粉=自动跳过、黄=先问一句、蓝=只标记、紫=静音），不修改 B 站自己的 DOM。
+
+### 规则
+
+- 多条正则规则，支持全局 / 单视频 / 单UP 三种作用域（**由填写内容自动判定**，不需要手选）
+- 优先级：单视频 > 单UP > 全局；同作用域按 `order` 排序，首个命中即停
+- 每条规则可设：排除视频、排除UP主、padding、合并间隔、时长上下限、spanFill
+- UP 空间页一键新建单UP规则（`space.bilibili.com/<mid>` 右下角按钮）
+
+### 投稿与纠正
+
+- 跳过后可一键把片段投到空降助手服务端（`POST /api/skipSegments`）
+- 片段不对时用「纠正」：先给旧片段投反对票（`POST /api/voteOnSponsorTime?type=-1`），再上传新区间
+- 同一视频同一切片只上传一次（本地去重 + 7 天内不再追问）
+
+### 站点策略
+
+页面可以声明不希望被接管：
+
+```js
+window.__BILI_AD_AUTOSKIP_POLICY__ = 'disable';           // 完全停用
+window.__BILI_AD_AUTOSKIP_POLICY__ = 'warn';              // 只提示
+window.__BILI_AD_AUTOSKIP_POLICY__ = { mode: 'warn', reason: '自定义说明' };
 ```
-manifest.json
-background/   index.js(路由) rules.js(引擎) bili.js(字幕/音频) sb.js(空降助手接口) asr.js(转录) store.js(配置缓存)
-content/      index.js(执行器/状态机) page-bridge.js(MAIN world 带 Referer 的 fetch) content.css
-options/      规则管理 + 测试台
-popup/        当前视频状态
+
+---
+
+## 安装
+
+### 从 Release 装
+
+1. 下载 `BiliAdAutoSkip-vX.Y.Z.zip` 并解压
+2. 打开 `chrome://extensions`，右上角开启「开发者模式」
+3. 点「加载已解压的扩展程序」，选择解压出来的目录
+
+### 从源码装
+
+直接对仓库根目录点「加载已解压的扩展程序」即可（仓库就是 unpacked 扩展的结构，无需构建）。
+
+> Chrome 137 之后 `--load-extension` 命令行开关失效，自动化测试请用
+> `--enable-unsafe-extension-debugging` + CDP `Extensions.loadUnpacked`。
+
+---
+
+## 三层识别链路
+
+### ① 小电视空降助手
+
 ```
+GET {server}/api/skipSegments/{sha256(bvid).slice(0,4)}?categories=[...]&actionTypes=["skip","mute","poi"]
+```
+
+- 多服务器轮询（`sbServers`，默认 `bsb.prts.cc`、`bsb.mugendaimewtype.com`）
+- 命中但**片段总时长 < `sbMinTrustedSec`（默认 8 秒）**视为坏数据，继续往下走
+- 命中较长片段时直接生效，不跑 ASR
+
+### ② 纯音频定位模型
+
+移植自 [SponsorSkipperNet](https://github.com/std-microblock/SponsorSkipperNet)（MIT，见[许可](#第三方代码与许可重要)）：
+
+```
+16kHz 单声道 → Kaldi 80-Mel Fbank(25ms/10ms) → LFR(7,6) → CMVN(560d)
+→ SenseVoice Encoder ONNX(30.2MB) → 512d → 30s 分块 / 2s 重叠
+→ 4Hz 栅格 → 定位头 ONNX(5.9MB) → frame/boundary/offset → 解码
+```
+
+- 输出 5 类：`sponsor / selfpromo / interaction / intro / outro`（**不含文字**，纯时空定位）
+- 推理跑在 offscreen 文档，onnxruntime-web（wasm 单线程）单独 vendor 在 `vendor/ort/`
+- 阈值：`sponsorThreshold 0.85`、`otherThreshold 0.65`（对方 `DEFAULT_SETTINGS` 默认值）
+- 开关：设置页「纯音频模型」，默认开启；不命中会自动落回 ③
+
+### ③ 字幕 / 转录 + 正则
+
+1. 取 B 站字幕（页面同源 `x/player/wbi/v2`，需要登录；游客通常为空）
+2. 无字幕则取 DASH 音频 → 本地 whisper-tiny 或云端 API 转录
+3. 文本先归一化（去空白、全角转半角、常用繁转简）再跑正则，避免 whisper 的「來OP gaming」这类差异
+4. 命中即跳，**不再继续转录剩余音频**（`confident` 需满足命中 ≥2 处或跨度 ≥20s）
+5. 全都不命中 → 可选 LLM 兜底（Ollama / OpenAI 兼容）
+
+---
+
+## 规则系统
+
+### 作用域由内容自动判定
+
+```js
+有 bvid  → 单视频规则
+有 mid   → 单UP规则
+都为空   → 全局规则
+```
+
+设置页不提供作用域下拉，只显示实时推导出的标签；保存时会把这值写进 `scope` 字段（供展示与排序）。
+
+### 规则字段
+
+```json
+{
+  "id": "g_opgaming",
+  "name": "OPGaming口播（全局）",
+  "enabled": true,
+  "order": 15,
+  "pattern": "(?:OPGaming|更系统.{0,3}提升|想认真.{0,3}打好)",
+  "flags": "gi",
+  "videoKey": { "bvid": null, "cid": null },
+  "upKey": { "mid": null },
+  "exclude": { "bvids": [], "mids": [] },
+  "action": "skip",
+  "spanFill": true,
+  "spanGap": 120,
+  "paddingBefore": 0.3,
+  "paddingAfter": 0.5,
+  "mergeGap": 2,
+  "minDuration": 1,
+  "maxDuration": 120
+}
+```
+
+默认自带 5 条规则，其中 OPGaming 一条是可跑通的示例。
+
+---
+
+## 数据与隐私
+
+- 所有配置、缓存、识别结果都在 `chrome.storage.local` / `session`，不上传任何服务器
+- 只有两种情况会发网络请求：查/投稿空降助手片段、调用你自己配置的 ASR/LLM 接口
+- 音频转录默认在本地（whisper-tiny，首次从 HuggingFace 下载约 40MB，之后离线可用）
+- 投稿会带上一个随机生成的 `userID`（本地 UUID），不含任何账号信息
+
+---
+
+## 第三方代码与许可（重要）
+
+**本项目整体以 [GPL-3.0](LICENSE) 发布。**
+
+### 包含/派生的第三方代码
+
+| 来源 | 许可 | 用在哪 | 性质 |
+|---|---|---|---|
+| [std-microblock/SponsorSkipperNet](https://github.com/std-microblock/SponsorSkipperNet) | **MIT** | `models/sponsorskipper/core.js` | **派生**：`fbank.ts`、`sponsor-decoder.ts`、`categories.ts` 仅做 TypeScript 类型擦除后合并，算法逐行未改 |
+| 同上 | MIT | `offscreen/segmodel-doc.js`、`offscreen/segmodel-worker.js` | **派生**：对应其 `offscreen/index.ts` 的 `handleEncodeAudioBatch` / `runSingleWindowPass` / `runSlidingWindowHead`，按行改写，只替换了「音频来源」与「模型路径」 |
+| 同上 | MIT | `models/sponsorskipper/sensevoice_encoder.onnx`、`sponsor_head.onnx`、`sensevoice_cmvn.json`、`sponsor_head_meta.json` | **原样分发**：其训练权重与元数据 |
+| 同上 | MIT | `models/sponsorskipper/LICENSE.sponsorskipper` | 许可原文 |
+| [onnxruntime-web](https://github.com/microsoft/onnxruntime) 1.31.1 | **MIT** | `vendor/ort/ort.wasm.min.mjs`、`ort-wasm-simd-threaded.{mjs,wasm}` | 原样分发 |
+| [@xenova/transformers](https://github.com/xenova/transformers.js) 2.17.2 | **Apache-2.0** | `vendor/transformers.min.js` | 原样分发（已裁剪 sourceMappingURL） |
+| [Xenova/whisper-tiny](https://huggingface.co/Xenova/whisper-tiny) | **MIT** | 首次运行时下载，不打包 | 运行时下载 |
+
+派生文件的文件头都保留了：
+
+```js
+// Copyright (c) std-microblock and SponsorSkipperNet contributors — MIT License
+// 完整许可文本见 models/sponsorskipper/LICENSE.sponsorskipper
+```
+
+### 只参考思路、未使用其代码
+
+| 项目 | 许可 | 参考了什么 |
+|---|---|---|
+| [ZeroTang05/VideoAdGuard](https://github.com/ZeroTang05/VideoAdGuard) | GPL-2.0-or-later | 播放页注入 + 按片段跳过的产品形态、多规则首命中即停 |
+| [BilibiliSponsorBlock/plugin](https://github.com/BilibiliSponsorBlock/plugin) | GPL-3.0 | SponsorBlock 兼容接口的调用格式（查询/投稿/投票字段） |
+| 任意视频总结与直播实时字幕 · 本地识别 | GPL-3.0 | 「无 API Key 也能取字幕 / 本地识别」这条路径的可行性验证 |
+
+### 为什么是 GPL-3.0
+
+参考项目里一个是 `GPL-2.0-or-later`、两个是 `GPL-3.0`；`GPL-2.0-or-later` 允许升级到 GPL-3.0，
+MIT 与 Apache-2.0 均可与 GPL-3.0 兼容，因此整体统一到 GPL-3.0。
+
+> 注意：`models/sponsorskipper/core.js` 等派生文件同时受 MIT 与原项目 GPL-3.0 约束，
+> 再分发时请保留 MIT 版权声明与 `LICENSE.sponsorskipper`。
+
+### 其他
+
+`LICENSE` 的 GPL-3.0 正文取自 GNU 官方文本。
+
+---
 
 ## 已知限制
 
-- 游客态 B 站不返回字幕轨（`subtitles: []`），所以未登录时几乎都要走转录。
-- 超过 24MB 的音频走 `AudioContext` 解码切 WAV 分片，长视频内存占用大，默认只处理前 30 分钟。
-- 播放页初始化会整页重载，fetch 会被 abort；已做 `waitStable` + 3 次重试。
-- 与空降助手同时命中时会各跳一次（都跳到片段尾），提示条做了 1s 静默避开重复。
+- 游客态 B 站不返回字幕轨（`subtitles: []`），未登录时基本都会走转录
+- 纯音频模型在这类内容上分数偏低：实测 `BV1Y7CPzbECQ` 的 `sponsor` 峰值 **0.766**（t=75s）、
+  `video_probs[sponsor]=0.93`，均低于默认阈值 0.85，因此该视频模型层判定为空、由 ASR 兜底
+- 长视频内存占用大（默认只处理前 10 分钟，可调）
+- 与空降助手同时命中时各跳一次（都跳到片段尾），提示条做了 1s 静默去重
+- 进度条标记是自绘浮层，播放器进入全屏/画中画时跟随 `<video>` 矩形，极端布局下可能偏移
 
-## 鸣谢
+---
 
-参考并感谢这三个项目（详见 [CREDITS.md](CREDITS.md)）：
+## 实测记录
 
-| 项目 | 用途 | 协议 |
-|---|---|---|
-| [ZeroTang05/VideoAdGuard](https://github.com/ZeroTang05/VideoAdGuard) | 播放页注入 + 按片段跳过的整体形态 | GPL-2.0-or-later |
-| [BilibiliSponsorBlock/plugin](https://github.com/BilibiliSponsorBlock/plugin)（小电视空降助手） | SponsorBlock 兼容查询 / 投稿 / 投票接口格式 | GPL-3.0 |
-| 任意视频总结与直播实时字幕 · 本地识别 | 验证「无 key 也能取字幕 / 本地 ASR」这条路 | GPL-3.0 |
+| 项目 | 结果 |
+|---|---|
+| SponsorBlock 查询 | ✅ `sha256(bvid)` 前 4 位请求成功，短片段（<8s）被正确忽略 |
+| 字幕 → 正则 | ✅ 命中并跳过 |
+| 本地 whisper 转录 | ✅ whisper-tiny，30s 切片 3 worker 并行，RTF ≈ 0.5 |
+| 增量识别（边播边转） | ✅ 覆盖到 30s 即命中 `[12.82,82.68]`，后续音频不再转录 |
+| ASR + 正则跳转 | ✅ 采样 `… 13.57 14.08 **81.77** 82.66 …` |
+| 投稿 | ✅ POST 字段 `{videoID, cid, userID, segments, videoDuration, userAgent}` 完整 |
+| 纠正 | ✅ 先 2 次 `voteOnSponsorTime?type=-1`，再 1 次提交 |
+| 四种动作 | ✅ 自动跳过（跳后 6.58s→撤销回 4.46s）、先问一句、只标记（3 段标记）、静音 |
+| 全片护栏 / 进度条标记 | ✅ 同上测试覆盖 |
+| 纯音频模型特征 parity | ✅ 对官方 fixture：frontend `11×560`，最大误差 **1.096e-5** |
+| 纯音频模型推理 | ✅ encoder `[1,500,560]→[1,500,512]`；head → `frame_probs[1,120,5]` 等 |
+| 纯音频模型端到端 | ⚠️ 跑通但该视频解出 0 段（分数低于阈值，见上） |
 
-本项目代码为独立实现，没有复制上述仓库的源码。
+---
 
-## 开源协议
+## 开发
 
-**GPL-3.0**，全文见 [LICENSE](LICENSE)。
+```text
+manifest.json
+background/   index.js(消息路由) rules.js(规则引擎) sb.js(空降助手) bili.js(字幕/音频)
+              asr.js(云端转录) store.js(配置迁移/缓存) contrib.js(投稿/纠正) llm.js
+content/      index.js(执行器/状态机) page-bridge.js(MAIN world fetch) space.js(UP页按钮) content.css
+offscreen/    local-asr.js(音频解码/切片调度) asr-worker.js(whisper) segmodel-doc.js(音频模型)
+models/       sponsorskipper/ core.js(特征+解码) *.onnx(权重) LICENSE.sponsorskipper
+vendor/       transformers.min.js  ort/(onnxruntime-web)
+options/      规则编辑器 + 设置
+popup/        当前视频状态
+tools/        make-icon.py(降落伞图标)
+```
 
-选它的原因：参考项目里一个是 `GPL-2.0-or-later`、两个是 `GPL-3.0`；`GPL-2.0-or-later` 允许升级到 GPL-3.0，
-所以统一到 GPL-3.0 最省事，也不违背任何一个参考项目的协议。
+### 重新生成图标
 
-## 图标
+```bash
+python tools/make-icon.py     # 需要 Pillow
+```
 
-降落伞图标：`icons/icon512.png`（粉色伞盖 + 吊篮），`icons/icon16|32|48|128.png` 为各尺寸。
-重新生成：`python tools/make-icon.py`（需要 Pillow）。
+### 关于 `models/sponsorskipper/core.js`
+
+它由对方三个 TypeScript 文件类型擦除合并而来：
+
+```js
+import { stripTypeScriptTypes } from 'node:module';
+stripTypeScriptTypes(src, { mode: 'transform' });
+```
+
+升级到新版模型时，按同样方式从上游重新生成，并保留文件头署名。
+
+---
+
+## 更新日志
+
+### 0.2.0
+
+- 新增：每类片段四种动作（跳过 / 先问一句 / 只标记 / 静音）
+- 新增：跳过后的「撤销」，撤销后该段不再自动跳
+- 新增：全片护栏（≥75% 降级为手动确认）
+- 新增：进度条片段标记（自绘浮层）
+- 新增：站点策略钩子 `__BILI_AD_AUTOSKIP_POLICY__`
+- 新增：纯音频定位模型（移植 SponsorSkipperNet）+ `vendor/ort`
+- 新增：规则作用域由 bvid/mid 自动派生，单UP规则支持（含 UP 空间页一键新建）
+- 修复：撤销后误报「seek 未生效」
+- 修复：重复投稿不再重复发请求
+
+### 0.1.0
+
+- SponsorBlock → 字幕 → 转录 → 正则 → LLM 五级兜底
+- 规则管理（全局/单视频）、排除列表、投稿与纠正
+- 本地 whisper 识别（3 worker 分片并行）
+
+---
+
+## 免责声明
+
+本项目仅用于个人学习与自动化播放辅助。投稿到空降助手是由你主动发起的社区行为，
+片段数据会公开；请仅在你确认是广告的内容上投稿。使用本插件造成的任何后果由使用者自行承担。

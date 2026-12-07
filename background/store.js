@@ -19,6 +19,7 @@ export const DEFAULT_CFG = {
     maxMinutes: 10,
     maxBytes: 24 * 1024 * 1024
   },
+  segmodel: { enabled: true, maxMinutes: 20, sponsorThreshold: 0.85 },
   whitelist: { mids: [], bvids: [] },
   sbMinTrustedSec: 8,             // 空降助手给的片段总时长低于这个值就当作坏数据，改用本地识别
   contribute: {

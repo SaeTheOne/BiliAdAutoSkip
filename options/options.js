@@ -24,7 +24,8 @@ async function load() {
   $('subtitleEnabled').checked = cfg.subtitle.enabled !== false;
   $('asrEnabled').checked = cfg.asr.enabled !== false;
   $('toastEnabled').checked = cfg.ui.toast !== false;
-  cfg.contribute = cfg.contribute || { mode: 'ask', category: 'sponsor', minDurationSec: 3 };
+  cfg.segmodel = cfg.segmodel || { enabled: true, maxMinutes: 20 };
+  $('segmodelEnabled').checked = cfg.segmodel.enabled !== false;  cfg.contribute = cfg.contribute || { mode: 'ask', category: 'sponsor', minDurationSec: 3 };
   $('contributeMode').value = cfg.contribute.mode || 'ask';
   $('asrBaseUrl').value = cfg.asr.baseUrl || '';
   $('asrProvider').value = cfg.asr.provider === 'local' ? 'local' : 'cloud';
@@ -140,9 +141,12 @@ function renderEditor() {
       <label>命中后停止</label><div><input type="checkbox" data-f="stopOnMatch" ${r.stopOnMatch !== false ? 'checked' : ''}></div>
       <label>动作</label><div>
         <select data-f="action">
-          <option value="skip" ${r.action !== 'mute' ? 'selected' : ''}>跳过</option>
+          <option value="skip" ${!['mute', 'prompt', 'mark'].includes(r.action) ? 'selected' : ''}>自动跳过</option>
+          <option value="prompt" ${r.action === 'prompt' ? 'selected' : ''}>先问一句（弹提示，等你点跳过）</option>
+          <option value="mark" ${r.action === 'mark' ? 'selected' : ''}>只标记（进度条画出来，不跳）</option>
           <option value="mute" ${r.action === 'mute' ? 'selected' : ''}>静音</option>
         </select>
+        <div class="hint">「先问一句 / 只标记」适合误伤风险高的规则；整段占比 ≥75% 的视频会自动降级成「先问一句」</div>
       </div>
       <label>排除视频 (bvid)</label><div><textarea data-f="excludeBvids" placeholder="一行一个，如 BV1Y7CPzbECQ">${esc((r.exclude?.bvids || []).join('\n'))}</textarea><div class="hint">本条规则在这些视频里不生效（全局规则最常用；单视频/单UP 规则一般不需要填）</div></div>
       <label>排除UP主 (mid)</label><div><textarea data-f="excludeMids" placeholder="一行一个 mid">${esc((r.exclude?.mids || []).join('\n'))}</textarea><div class="hint">本条规则在这个UP主的所有视频里不生效（全局规则误判时用）</div></div>
@@ -260,6 +264,7 @@ $('save').addEventListener('click', async () => {
   cfg.enabled = $('enabled').checked;
   cfg.subtitle = { ...(cfg.subtitle || {}), enabled: $('subtitleEnabled').checked };
   cfg.ui = { ...(cfg.ui || {}), toast: $('toastEnabled').checked };
+  cfg.segmodel = { ...(cfg.segmodel || {}), enabled: $('segmodelEnabled').checked };
   cfg.contribute = { ...(cfg.contribute || { category: 'sponsor', minDurationSec: 3 }), mode: $('contributeMode').value };
   cfg.asr = {
     ...(cfg.asr || {}),

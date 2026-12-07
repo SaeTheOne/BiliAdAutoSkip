@@ -257,6 +257,24 @@ async function handle(msg, sender) {
       }
     }
     case 'VOID': return { ok: true };
+    case 'SEGMODEL_START': {
+      const cfg = await getCfg();
+      await ensureOffscreen();
+      const rid = msg.id || ('s' + Date.now().toString(36));
+      await chrome.storage.session.set({ ['seg:' + rid]: { id: rid, state: 'queued', phase: 'start', at: Date.now() } });
+      const maxSeconds = Math.min(Number(cfg.segmodel?.maxMinutes || 20) * 60, 4 * 3600);
+      const payload = { target: 'offscreen', type: 'SEGMODEL_RUN', id: rid, b64: msg.b64, maxSeconds };
+      for (let i = 0; i < 5; i++) {
+        try { await chrome.runtime.sendMessage(payload); return { ok: true, id: rid }; }
+        catch (e) { await new Promise((r) => setTimeout(r, 300)); }
+      }
+      return { ok: false, error: 'offscreen 不可用' };
+    }
+    case 'SEGMODEL_POLL': {
+      const k = 'seg:' + msg.id;
+      const st = (await chrome.storage.session.get(k))[k] || null;
+      return { ok: true, state: st };
+    }
     case 'LOCAL_ASR_POLL': {
       const k = 'asr:' + msg.id;
       const st = (await chrome.storage.session.get(k))[k] || null;
@@ -341,6 +359,17 @@ async function handle(msg, sender) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return false;
 
+  // 纯音频模型的进度/结果
+  if (msg.type === 'SEGMODEL_EVENT') {
+    (async () => {
+      try {
+        const k = 'seg:' + msg.id;
+        const cur = (await chrome.storage.session.get(k))[k] || { id: msg.id };
+        await chrome.storage.session.set({ [k]: { ...cur, ...msg, at: Date.now() } });
+      } catch {}
+    })();
+    return false;
+  }
   // offscreen 里的本地识别进度/结果，统一落到 storage.session 给 content 轮询
   if (msg.type === 'LOCAL_ASR_EVENT') {
     (async () => {

@@ -40,6 +40,7 @@
   <label>读取 B 站字幕</label><div><input type="checkbox" id="subtitleEnabled"> <span class="hint">无字幕才走转录</span></div>
   <label>音频转录</label><div><input type="checkbox" id="asrEnabled"></div>
   <label>提示条</label><div><input type="checkbox" id="toastEnabled"></div>
+  <label>纯音频模型</label><div><input type="checkbox" id="segmodelEnabled"> <span class="hint">先跑 5 类音频定位模型（不认字、更快），没命中再走字幕/转录+正则</span></div>
   <label>投稿到小电视空降助手</label><div>
     <select id="contributeMode">
       <option value="ask">跳过成功后询问我（默认）</option>

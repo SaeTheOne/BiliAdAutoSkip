@@ -1,8 +1,22 @@
-本项目（BiliAdAutoSkip）整体采用 GNU General Public License v3.0，见 LICENSE。
+本项目（BiliAdAutoSkip）整体采用 GNU General Public License v3.0，全文见 LICENSE。
 
-它参考了以下 GPL 项目：
-  - ZeroTang05/VideoAdGuard                    GPL-2.0-or-later
-  - BilibiliSponsorBlock/plugin (小电视空降助手) GPL-3.0
-  - 任意视频总结与直播实时字幕 · 本地识别        GPL-3.0
+## 派生的第三方代码（保留其原许可）
 
-GPL-2.0-or-later 允许升级到 GPL-3.0，因此本项目统一为 GPL-3.0。
+  SponsorSkipperNet（std-microblock）                       MIT
+    - models/sponsorskipper/core.js            派生自 fbank.ts / sponsor-decoder.ts / categories.ts
+    - offscreen/segmodel-doc.js                派生自 offscreen/index.ts
+    - offscreen/segmodel-worker.js             同上（worker 版）
+    - models/sponsorskipper/*.onnx, *.json     原样分发其权重与元数据
+    - 许可原文：models/sponsorskipper/LICENSE.sponsorskipper
+
+  onnxruntime-web 1.31.1（Microsoft）                       MIT      vendor/ort/
+  @xenova/transformers 2.17.2                              Apache-2.0  vendor/transformers.min.js
+
+## 仅参考思路、未使用其代码
+
+  ZeroTang05/VideoAdGuard                                  GPL-2.0-or-later
+  BilibiliSponsorBlock/plugin（小电视空降助手）              GPL-3.0
+  任意视频总结与直播实时字幕 · 本地识别                       GPL-3.0
+
+GPL-2.0-or-later 允许升级到 GPL-3.0；MIT 与 Apache-2.0 均与 GPL-3.0 兼容，
+因此本项目统一为 GPL-3.0。再分发派生文件时请同时保留 MIT 版权声明。
